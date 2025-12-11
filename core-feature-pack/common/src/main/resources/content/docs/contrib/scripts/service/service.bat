@@ -1,12 +1,14 @@
+
 @echo off
 
 REM -------------------------------------------------------------------------
-REM  WildFly Service Script for Windows
+REM  Red Hat JBoss EAP 8 Service Script for Windows
 REM    It has to reside in %JBOSS_HOME%\bin
-REM    It is expecting that prunsrv.exe reside in:
-REM      %JBOSS_HOME%\bin\service\
-REM Easiest way to make it work is to copy whole "service" directory to %JBOSS_HOME%\bin
+REM    It is expecting that prunsrv.exe reside in one of:
+REM      %JBOSS_HOME%\bin
+REM      %JBOSS_HOME%\..\jbcs-jsvc-*\sbin
 REM
+REM  v10 2025-11-28 added /startup=<mode> to support delayed start
 REM  v9 2016-02-16 customize for WildFly, fix working on paths with spaces (Tomaz Cerar)
 REM  v8 2016-01-20 customize for EAP 7 (Petr Sakar)
 REM  v7 2014-07-09 added /logpath /startup /config /hostconfig /base /debug
@@ -97,13 +99,29 @@ if not exist "%JBOSS_HOME%\jboss-modules.jar" (
 )
 
 set PRUNSRV=
-if "%PROCESSOR_ARCHITECTURE%"=="AMD64" (
-  echo Using the X86-64bit version of prunsrv
-  set PRUNSRV="%JBOSS_HOME%\bin\service\amd64\wildfly-service"
-) else (
-  echo Using the X86-32bit version of prunsrv
-  set PRUNSRV="%JBOSS_HOME%\bin\service\wildfly-service"
+rem Attempt to find prunsrv.exe under the same root directory that contains JBOSS_HOME.
+rem Note that only the last match will be used. This *typically* means the most recent version will be matched.
+rem Also note that only jbcs-jsvc-* will be used as a pattern, so jbcs-jsvc-1.0 and jbcs-jsvc-1.1 will match.
+for /d %%a in ( "%JBOSS_HOME%\..\jbcs-jsvc-*" ) do (
+  if "%DEBUG%" == "1" (
+    echo FOUND "%%~fa"
+  )
+  
+  if exist "%%~fa\sbin\prunsrv.exe" (
+    set "PRUNSRV=%%~fa\sbin\prunsrv.exe"
+  )
 )
+
+rem prunsrv.exe was not found above, so try to find it under JBOSS_HOME\bin.
+if "%PRUNSRV%" == "" (
+  if exist "%JBOSS_HOME%\bin\prunsrv.exe" (
+    set "PRUNSRV=%JBOSS_HOME%\bin\prunsrv.exe"
+  ) else (
+    echo Please install native utilities into expected location %JBOSS_HOME%\..\jbcs-jsvc-1.1
+    goto cmdEnd
+  )
+)
+set PRUNSRV="%PRUNSRV%"
 
 if "%DEBUG%" == "1" (
 	echo PRUNSRV %PRUNSRV%
@@ -112,19 +130,17 @@ if "%DEBUG%" == "1" (
 echo(
 
 rem defaults
-set SHORTNAME=WildFly
-set DISPLAYNAME=WildFly
+set SHORTNAME=JBossEAP8
+set DISPLAYNAME=JBossEAP8
 rem NO quotes around the description here !
-set DESCRIPTION=WildFly Application Server
+set DESCRIPTION=JBoss Enterprise Application Platform 8
 set CONTROLLER=localhost:9990
 set DC_HOST=primary
 set IS_DOMAIN=false
 set LOGLEVEL=INFO
-set ENV_VARS=
 set LOGPATH=
 set JBOSSUSER=
 set JBOSSPASS=
-set PROPERTIES_PATH=
 set SERVICE_USER=
 set SERVICE_PASS=
 set STARTUP_MODE=manual
@@ -144,16 +160,20 @@ if /I "%COMMAND%" == "restart"   goto cmdRestart
 echo ERROR: invalid command
 
 :cmdUsage
-echo WildFly Service Script for Windows
+echo Red Hat JBoss EAP 8 Service Script for Windows
 echo Usage:
 echo(
 echo   service install ^<options^>  , where the options are:
 echo(
-echo     /startup                    : Set the service to auto start
-echo                                 Not specifying sets the service to manual
+rem -- Start of modification: Updated /startup usage message
+echo     /startup[=^<mode^>]         : Set the service startup mode.
+echo                                 /startup or /startup=auto : Automatic start.
+echo                                 /startup=delayed : Automatic (Delayed Start).
+echo                                 /startup=manual : Manual start.
+echo                                 Not specifying sets the service to manual.
+rem -- End of modification
 echo(
 echo     /jbossuser ^<username^>     : JBoss username to use for the shutdown command.
-echo(
 echo     /jbosspass ^<password^>     : Password for /jbossuser
 echo(
 echo     /controller ^<host:port^>   : The host:port of the management interface.
@@ -168,13 +188,8 @@ echo(
 echo Options to use when multiple services or different accounts are needed:
 echo(
 echo     /name ^<servicename^>       : The name of the service
+echo(
 echo                                 default: %SHORTNAME%
-echo(
-echo     /display ^<displayname^>    : The display name of the service, use double
-echo                                 quotes to allow spaces.
-echo                                 Maximum 256 characters.
-echo                                 default: %DISPLAYNAME%
-echo(
 echo     /desc ^<description^>       : The description of the service, use double
 echo                                 quotes to allow spaces.
 echo                                 Maximum 1024 characters.
@@ -186,14 +201,12 @@ echo                                 Use an account name in the form of
 echo                                 DomainName\UserName
 echo                                 default: not used, the service runs as
 echo                                 Local System Account.
-echo(
 echo     /servicepass ^<password^>   : password for /serviceuser
 echo(
 echo Advanced options:
 echo(
 echo     /config ^<xmlfile^>         : The server-config to use
 echo                                 default: standalone.xml / domain.xml
-echo(
 echo     /hostconfig ^<xmlfile^>     : domain mode only, the host config to use
 echo                                 default: host.xml
 echo(
@@ -202,28 +215,16 @@ echo                                 Must be specified as a fully qualified path
 echo                                 default: %JBOSS_HOME%\standalone or
 echo                                          %JBOSS_HOME%\domain
 echo(
-echo     /environment ^<env^>        : List of key=value pairs that will be provided
-echo                                 to the service as environment variables.
-echo                                 Pairs are separated by either the # or ; character.
-echo                                 If a # or ; appears in a key or value,
-echo                                 wrap it in single quotes.
-echo                                 default: none
-echo(
 echo     /loglevel ^<level^>         : The log level for the service:  Error, Info,
 echo                                 Warn or Debug ^(Case insensitive^)
 echo                                 default: %LOGLEVEL%
-echo(
 echo     /logpath ^<path^>           : Path of the log
 echo                                 default depends on domain or standalone mode
 echo                                 /base applies when /logpath is not set.
 echo                                   %JBOSS_HOME%\domain\log
 echo                                   %JBOSS_HOME%\standalone\log
 echo(
-echo     /properties ^<path^>        : Path of the properties file to pass to the
-echo                                 process for use as system properties.
-echo                                 default none
-echo(
-echo     /debug                      : run the service install in debug mode
+echo     /debug                    : run the service install in debug mode
 echo(
 echo Other commands:
 echo(
@@ -247,97 +248,196 @@ if /I "%~1"== "/debug" (
   shift
   goto LoopArgs
 )
-if /I "%~1"== "/startup" (
-  set STARTUP_MODE=auto
+
+rem -- Start of modification: Enhanced /startup parameter handling
+set "PARAM=%~1"
+if /I "!PARAM:~0,8!"=="/startup" (
+  if /I "!PARAM!"=="/startup" (
+    rem /startup with space-separated value or no value
+    if not "%~2"=="" (
+      set T=%~2
+      if not "!T:~0,1!"=="/" (
+        rem Next parameter is the value (e.g., /startup delayed)
+        set STARTUP_MODE=%~2
+        shift
+      ) else (
+        rem Next parameter is another flag, default to auto
+        set STARTUP_MODE=auto
+      )
+    ) else (
+      rem No next parameter, default to auto
+      set STARTUP_MODE=auto
+    )
+  ) else if /I "!PARAM:~8,1!"=="=" (
+    rem /startup=value syntax (e.g., /startup=delayed)
+    set "STARTUP_MODE=!PARAM:~9!"
+  )
   shift
   goto LoopArgs
 )
+rem -- End of modification
+
 if /I "%~1"== "/config" (
-  CALL :setRequiredValue CONFIG "%~2" "You need to specify a config name"
+  set CONFIG=
+  if not "%~2"=="" (
+    set T=%~2
+    if not "!T:~0,1!"=="/" (
+      set CONFIG=%~2
+    )
+  )
+  if "!CONFIG!" == "" (
+    echo ERROR: You need to specify a config name
+    goto endBatch
+  )
   shift
   shift
   goto LoopArgs
 )
 if /I "%~1"== "/hostconfig" (
-  CALL :setRequiredValue HOSTCONFIG "%~2" "You need to specify a host-config name"
+  set HOSTCONFIG=
+  if not "%~2"=="" (
+    set T=%~2
+    if not "!T:~0,1!"=="/" (
+      set HOSTCONFIG=%~2
+    )
+  )
+  if "!HOSTCONFIG!" == "" (
+    echo ERROR: You need to specify a host-config name
+    goto endBatch
+  )
   shift
   shift
   goto LoopArgs
 )
 if /I "%~1"== "/base" (
-  CALL :setRequiredValue BASE "%~2" "You need to specify a base directory name"
+  set BASE=
+  if not "%~2"=="" (
+    set T=%~2
+    if not "!T:~0,1!"=="/" (
+      set BASE=%~2
+    )
+  )
+  if "!BASE!" == "" (
+    echo ERROR: You need to specify a base directory name
+    goto endBatch
+  )
   shift
   shift
   goto LoopArgs
 )
 if /I "%~1"== "/controller" (
-  CALL :setRequiredValue CONTROLLER "%~2" "The management interface should be specified in the format host:port, example:  127.0.0.1:9999"
+  set CONTROLLER=
+  if not "%~2"=="" (
+    set T=%~2
+    if not "!T:~0,1!"=="/" (
+      set CONTROLLER=%~2
+    )
+  )
+  if "!CONTROLLER!" == "" (
+    echo ERROR: The management interface should be specified in the format host:port, example:  127.0.0.1:9999
+    goto endBatch
+  )
   shift
   shift
   goto LoopArgs
 )
 if /I "%~1"== "/name" (
-  CALL :setRequiredValue SHORTNAME "%~2" "You need to specify a service name"
+  set SHORTNAME=
+  if not "%~2"=="" (
+    set T=%~2
+    if not "!T:~0,1!"=="/" (
+      set SHORTNAME=%~2
+      set DISPLAYNAME=%~2
+    )
+  )
+  if "!SHORTNAME!" == "" (
+    echo ERROR: You need to specify a service name
+    goto endBatch
+  )
   shift
   shift
   goto LoopArgs
 )
-if /I "%~1"== "/display" (
-  CALL :setRequiredValue DISPLAYNAME "%~2" "You need to specify a service display name, maximum of 256 characters"
-  shift
-  shift
-  goto LoopArgs
-)
-
 if /I "%~1"== "/desc" (
-  CALL :setRequiredValue DESCRIPTION "%~2" "You need to specify a description, maximum of 1024 characters"
-  shift
-  shift
-  goto LoopArgs
-)
-
-if /I "%~1"== "/environment" (
-  CALL :setRequiredValue ENV_VARS "%~2" "You need to specify a list of environment variables"
+  set DESCRIPTION=
+  if not "%~2"=="" (
+    set T=%~2
+    if not "!T:~0,1!"=="/" (
+      set DESCRIPTION=%~2
+    )
+  )
+  if "!DESCRIPTION!" == "" (
+    echo ERROR: You need to specify a service description
+    goto endBatch
+  )
   shift
   shift
   goto LoopArgs
 )
 if /I "%~1"== "/jbossuser" (
-  CALL :setRequiredValue JBOSSUSER "%~2" "You need to specify a username"
+  set JBOSSUSER=
+  if not "%~2"=="" (
+    set T=%~2
+    if not "!T:~0,1!"=="/" (
+      set JBOSSUSER=%~2
+    )
+  )
+  if "!JBOSSUSER!" == "" (
+    echo ERROR: You need to specify a JBoss user
+    goto endBatch
+  )
   shift
   shift
   goto LoopArgs
 )
 if /I "%~1"== "/jbosspass" (
-  CALL :setRequiredValue JBOSSPASS "%~2" "You need to specify a password for /jbosspass"
-
-  for %%C in (^^^^ ^^^( ^^^) ^^^> ^^^< ^^^& ^^^|) do (
-    if not "!JBOSSPASS:%%C=!"=="!JBOSSPASS!" set IS_SANITIZED=true
-    set "JBOSSPASS=!JBOSSPASS:%%C=^^%%C!"
-  )
-  if not "!IS_SANITIZED!" == "true" (
-    for %%C in (^^ ^( ^) ^> ^< ^& ^|) do (
-      set "JBOSSPASS=!JBOSSPASS:%%C=^^^%%C!"
+  set JBOSSPASS=
+  if not "%~2"=="" (
+    set T=%~2
+    if not "!T:~0,1!"=="/" (
+      set JBOSSPASS=%~2
     )
   )
-
+  if "!JBOSSPASS!" == "" (
+    echo ERROR: You need to specify a password for the JBoss user
+    goto endBatch
+  )
   shift
   shift
   goto LoopArgs
 )
 if /I "%~1"== "/serviceuser" (
-  CALL :setRequiredValue SERVICE_USER "%~2" "You need to specify a username in the format DOMAIN\USER, or .\USER for the local domain"
+  set SERVICE_USER=
+  if not "%~2"=="" (
+    set T=%~2
+    if not "!T:~0,1!"=="/" (
+      set SERVICE_USER=%~2
+    )
+  )
+  if "!SERVICE_USER!" == "" (
+    echo ERROR: You need to specify a service user
+    goto endBatch
+  )
   shift
   shift
   goto LoopArgs
 )
 if /I "%~1"== "/servicepass" (
-  CALL :setRequiredValue SERVICE_PASS "%~2" "You need to specify a password for /servicepass"
+  set SERVICE_PASS=
+  if not "%~2"=="" (
+    set T=%~2
+    if not "!T:~0,1!"=="/" (
+      set SERVICE_PASS=%~2
+    )
+  )
+  if "!SERVICE_PASS!" == "" (
+    echo ERROR: You need to specify a password for the service user
+    goto endBatch
+  )
   shift
   shift
   goto LoopArgs
 )
-rem the hostname is optional
 if /I "%~1"== "/host" (
   set IS_DOMAIN=true
   if not "%~2"=="" (
@@ -351,91 +451,77 @@ if /I "%~1"== "/host" (
   goto LoopArgs
 )
 if /I "%~1"== "/loglevel" (
-  if /I not "%~2"=="Error" if /I not "%~2"=="Info" if /I not "%~2"=="Warn" if /I not "%~2"=="Debug" (
-    echo ERROR: /loglevel must be set to Error, Info, Warn or Debug ^(Case insensitive^)
+  set LOGLEVEL=
+  if not "%~2"=="" (
+    set T=%~2
+    if not "!T:~0,1!"=="/" (
+      set LOGLEVEL=%~2
+    )
+  )
+  if "!LOGLEVEL!" == "" (
+    echo ERROR: You need to specify a loglevel
     goto endBatch
   )
-  set LOGLEVEL=%~2
   shift
   shift
   goto LoopArgs
 )
 if /I "%~1"== "/logpath" (
-  CALL :setRequiredValue LOGPATH "%~2" "You need to specify a path for the service log"
-  shift
-  shift
-  goto LoopArgs
-)
-if /I "%~1"== "/properties" (
-  CALL :setRequiredValue PROPERTIES_PATH "%~2" "You need to specify the path to a properties file"
-  shift
-  shift
-  goto LoopArgs
-)
-echo ERROR: Unrecognised option: %1
-echo(
-goto cmdUsage
-
-rem Set variable named by %1 to the value of %2 if it is valid, or echo error msg %3
-:setRequiredValue
-  set "%~1="
+  set LOGPATH=
   if not "%~2"=="" (
     set T=%~2
     if not "!T:~0,1!"=="/" (
-      set "%~1=%~2"
-	)
+      set LOGPATH=%~2
+    )
   )
-  if "!%~1!" == "" (
-    echo ERROR: %~3
+  if "!LOGPATH!" == "" (
+    echo ERROR: You need to specify a logpath
     goto endBatch
   )
-rem return to wherever we were called
-EXIT /B 0
+  shift
+  shift
+  goto LoopArgs
+)
+
+echo Unknown parameter "%~1"
+goto cmdUsage
 
 :doInstall
-set CREDENTIALS=
-if not "%JBOSSUSER%" == "" (
-  if "%JBOSSPASS%" == "" (
-    echo When specifying a user, you need to specify the password
-    goto endBatch
-  )
-  set "CREDENTIALS=--user=%JBOSSUSER% --password='!JBOSSPASS!'"
+
+if "%SERVICE_USER%" == "" (
+  set RUNAS=
+) else (
+  set RUNAS=--ServiceUser "%SERVICE_USER%" --ServicePassword "%SERVICE_PASS%"
 )
 
-set "RUNAS=--ServiceUser=LocalSystem"
-if not "%SERVICE_USER%" == "" (
-  if "%SERVICE_PASS%" == "" (
-    echo When specifying a user, you need to specify the password
-    goto endBatch
-  )
-  set RUNAS=--ServiceUser="%SERVICE_USER%" --ServicePassword="%SERVICE_PASS%"
+if "%JBOSSPASS%" == "" (
+  set CREDENTIALS=
+) else (
+  set CREDENTIALS=--user=%JBOSSUSER% --password=%JBOSSPASS%
 )
-
-if "%STDOUT%"=="" set STDOUT=auto
-if "%STDERR%"=="" set STDERR=auto
-
-if "%START_PATH%"=="" set START_PATH="%JBOSS_HOME%\bin"
-if "%STOP_PATH%"=="" set STOP_PATH="%JBOSS_HOME%\bin"
-
-if "%STOP_SCRIPT%"=="" set STOP_SCRIPT=jboss-cli.bat
 
 if /I "%IS_DOMAIN%" == "true" (
-  if "%BASE%"=="" set "BASE=%JBOSS_HOME%\domain"
+  set START_SCRIPT="%JBOSS_HOME%\bin\domain.bat"
+  set START_PATH="%JBOSS_HOME%\bin"
+  set STOP_SCRIPT="%JBOSS_HOME%\bin\jboss-cli.bat"
+  set STOP_PATH="%JBOSS_HOME%\bin"
+  set STDOUT="auto"
+  set STDERR="auto"
+  if "%BASE%"=="" set BASE="%JBOSS_HOME%\domain"
   if "%CONFIG%"=="" set CONFIG=domain.xml
-  if "%START_SCRIPT%"=="" set START_SCRIPT=domain.bat
-  set STARTPARAM="/c#set#NOPAUSE=Y#&&#!START_SCRIPT!#-Djboss.domain.base.dir=!BASE!#--domain-config=!CONFIG!#--host-config=!HOSTCONFIG!"
-  set STOPPARAM="/c set NOPAUSE=Y && %STOP_SCRIPT% --controller=%CONTROLLER% --connect !CREDENTIALS! --command=/host=!DC_HOST!:shutdown"
+  set STARTPARAM="/c#set#NOPAUSE=Y#&&#!START_SCRIPT!#-Djboss.domain.base.dir=!BASE!#--domain-config=!CONFIG!#--host-config=!HOSTCONFIG!#-Djboss.domain.primary.address=!DC_HOST!"
+  set STOPPARAM="/c !STOP_SCRIPT! --controller=%CONTROLLER% --connect !CREDENTIALS! --command=:shutdown(shutdown-hosts=true)"
 ) else (
-  if "%BASE%"=="" set "BASE=%JBOSS_HOME%\standalone"
+  set START_SCRIPT="%JBOSS_HOME%\bin\standalone.bat"
+  set START_PATH="%JBOSS_HOME%\bin"
+  set STOP_SCRIPT="%JBOSS_HOME%\bin\jboss-cli.bat"
+  set STOP_PATH="%JBOSS_HOME%\bin"
+  set STDOUT="auto"
+  set STDERR="auto"
+  if "%BASE%"=="" set BASE="%JBOSS_HOME%\standalone"
   if "%CONFIG%"=="" set CONFIG=standalone.xml
-  if "%START_SCRIPT%"=="" set START_SCRIPT=standalone.bat
-  if "%PROPERTIES_PATH%"=="" (
-    set "PROPS_PARAM="
-  ) else (
-    set "PROPS_PARAM=#--properties=%PROPERTIES_PATH%"
-  )
-  set STARTPARAM="/c#set#NOPAUSE=Y#&&#!START_SCRIPT!#-Djboss.server.base.dir=!BASE!#--server-config=!CONFIG!!PROPS_PARAM!"
-  set STOPPARAM="/c set NOPAUSE=Y && !STOP_SCRIPT! --controller=%CONTROLLER% --connect !CREDENTIALS! --command=:shutdown"
+  set STARTPARAM="/c#set#NOPAUSE=Y#&&#!START_SCRIPT!#-Djboss.server.base.dir=!BASE!#--server-config=!CONFIG!"
+  set STOPPARAM="/c !STOP_SCRIPT! --controller=%CONTROLLER% --connect !CREDENTIALS! --command=:shutdown"
 )
 
 if "%LOGPATH%"=="" set LOGPATH="!BASE!\log"
@@ -450,11 +536,21 @@ if not exist "%BASE%\configuration\%CONFIG%" (
   goto endBatch
 )
 
+rem -- Start of modification: Validate STARTUP_MODE
+if /i "%STARTUP_MODE%"=="manual" goto valid-startup-mode
+if /i "%STARTUP_MODE%"=="auto" goto valid-startup-mode
+if /i "%STARTUP_MODE%"=="delayed" goto valid-startup-mode
+echo ERROR: Invalid startup mode "%STARTUP_MODE%"
+echo Valid values are: manual, auto, delayed
+goto endBatch
+
+:valid-startup-mode
+rem -- End of modification
+
 if /I "%ISDEBUG%" == "true" (
   echo JBOSS_HOME="%JBOSS_HOME%"
   echo RUNAS=!RUNAS!
   echo SHORTNAME="%SHORTNAME%"
-  echo DISPLAYNAME="%DISPLAYNAME%"
   echo DESCRIPTION="%DESCRIPTION%"
   echo STARTPARAM=%STARTPARAM%
   echo STOPPARAM=%STOPPARAM%
@@ -474,9 +570,11 @@ if /I "%ISDEBUG%" == "true" (
   @echo on
 )
 
-@rem quotes around the "%DESCRIPTION%" and "%DISPLAYNAME" but nowhere else
-echo %PRUNSRV% install %SHORTNAME% !RUNAS! --DisplayName="%DISPLAYNAME%" --Description="%DESCRIPTION%"  ++Environment=%ENV_VARS% --LogLevel=%LOGLEVEL% --LogPath=%LOGPATH% --LogPrefix=service --StdOutput=%STDOUT% --StdError=%STDERR% --StartMode=exe --Startup=%STARTUP_MODE% --StartImage=cmd.exe --StartPath=%START_PATH% ++StartParams=%STARTPARAM% --StopMode=exe --StopImage=cmd.exe --StopPath=%STOP_PATH%  ++StopParams=!STOPPARAM!
-%PRUNSRV% install %SHORTNAME% !RUNAS! --DisplayName="%DISPLAYNAME%" --Description="%DESCRIPTION%"  ++Environment=%ENV_VARS% --LogLevel=%LOGLEVEL% --LogPath=%LOGPATH% --LogPrefix=service --StdOutput=%STDOUT% --StdError=%STDERR% --StartMode=exe --Startup=%STARTUP_MODE% --StartImage=cmd.exe --StartPath=%START_PATH% ++StartParams=%STARTPARAM% --StopMode=exe --StopImage=cmd.exe --StopPath=%STOP_PATH%  ++StopParams=!STOPPARAM!
+@rem quotes around the "%DESCRIPTION%" but nowhere else
+echo %PRUNSRV% install %SHORTNAME% !RUNAS! --DisplayName=%DISPLAYNAME% --Description="%DESCRIPTION%" --LogLevel=%LOGLEVEL% --LogPath=%LOGPATH% --LogPrefix=service --StdOutput=%STDOUT% --StdError=%STDERR% --StartMode=exe --Startup=%STARTUP_MODE% --StartImage=cmd.exe --StartPath=%START_PATH% ++StartParams=%STARTPARAM% --StopMode=exe --StopImage=cmd.exe --StopPath=%STOP_PATH%  ++StopParams=!STOPPARAM!
+
+%PRUNSRV% install %SHORTNAME% !RUNAS! --DisplayName=%DISPLAYNAME% --Description="%DESCRIPTION%" --LogLevel=%LOGLEVEL% --LogPath=%LOGPATH% --LogPrefix=service --StdOutput=%STDOUT% --StdError=%STDERR% --StartMode=exe --Startup=%STARTUP_MODE% --StartImage=cmd.exe --StartPath=%START_PATH% ++StartParams=%STARTPARAM% --StopMode=exe --StopImage=cmd.exe --StopPath=%STOP_PATH%  ++StopParams=!STOPPARAM!
+@rem %PRUNSRV% install "%SHORTNAME%" "!RUNAS!" --DisplayName="%DISPLAYNAME%" --Description="%DESCRIPTION%" --LogLevel="%LOGLEVEL%" --LogPath="%LOGPATH%" --LogPrefix=service --StdOutput="%STDOUT%" --StdError="%STDERR%" --StartMode=exe --Startup="%STARTUP_MODE%" --StartImage=cmd.exe --StartPath="%START_PATH%" ++StartParams="%STARTPARAM%" --StopMode=exe --StopImage=cmd.exe --StopPath="%STOP_PATH%"  ++StopParams="%STOPPARAM%"
 
 @if /I "%ISDEBUG%" == "true" (
   @echo off
